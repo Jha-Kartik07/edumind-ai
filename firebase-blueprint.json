@@ -1,0 +1,241 @@
+{
+  "entities": {
+    "Student": {
+      "title": "Student",
+      "description": "Private student account record created on first sign-in.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the student."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Verified student email address."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Student full name."
+        },
+        "hasCompletedOnboarding": {
+          "type": "boolean",
+          "description": "Whether the student submitted the mandatory academic form."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account was last updated."
+        }
+      },
+      "required": ["uid", "email", "displayName", "hasCompletedOnboarding", "createdAt", "updatedAt"]
+    },
+    "AcademicProfile": {
+      "title": "AcademicProfile",
+      "description": "Real examination marks, study preferences, and calculated percentages for a student.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "board": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "subjects": {
+          "type": "array",
+          "description": "Selected subjects (1 to 20)."
+        },
+        "examRecords": {
+          "type": "array",
+          "description": "Per-subject exam details with obtained and maximum marks (1 to 20)."
+        },
+        "totalMaxMarks": {
+          "type": "number"
+        },
+        "totalObtainedMarks": {
+          "type": "number"
+        },
+        "overallPercentage": {
+          "type": "number"
+        },
+        "difficultSubjects": {
+          "type": "array"
+        },
+        "strongestSubjects": {
+          "type": "array"
+        },
+        "difficultChapters": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "dailyStudyHours": {
+          "type": "number"
+        },
+        "targetPercentage": {
+          "type": "number"
+        },
+        "analysisStatus": {
+          "type": "string",
+          "enum": ["pending", "ready", "stale"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "className",
+        "board",
+        "session",
+        "subjects",
+        "examRecords",
+        "totalMaxMarks",
+        "totalObtainedMarks",
+        "overallPercentage",
+        "difficultSubjects",
+        "strongestSubjects",
+        "difficultChapters",
+        "dailyStudyHours",
+        "targetPercentage",
+        "analysisStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AcademicAnalysis": {
+      "title": "AcademicAnalysis",
+      "description": "AI-generated academic analysis produced strictly from submitted real marks.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "profileUpdatedAtMs": {
+          "type": "number"
+        },
+        "overallPercentage": {
+          "type": "number"
+        },
+        "targetPercentage": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "strengths": {
+          "type": "array"
+        },
+        "weakAreas": {
+          "type": "array"
+        },
+        "subjectPlans": {
+          "type": "array"
+        },
+        "weeklySchedule": {
+          "type": "array"
+        },
+        "actionSteps": {
+          "type": "array"
+        },
+        "generatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "profileUpdatedAtMs",
+        "overallPercentage",
+        "targetPercentage",
+        "summary",
+        "strengths",
+        "weakAreas",
+        "subjectPlans",
+        "weeklySchedule",
+        "actionSteps",
+        "generatedAt"
+      ]
+    },
+    "TutorMessage": {
+      "title": "TutorMessage",
+      "description": "Private AI tutor conversation entry scoped to the student.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "tutor"]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "role", "content", "subject", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/students/{uid}": {
+      "schema": { "$ref": "Student" },
+      "description": "Private student account metadata and onboarding state."
+    },
+    "/students/{uid}/academicProfiles/{profileId}": {
+      "schema": { "$ref": "AcademicProfile" },
+      "description": "Student-submitted real examination marks and study profile."
+    },
+    "/students/{uid}/academicAnalyses/{analysisId}": {
+      "schema": { "$ref": "AcademicAnalysis" },
+      "description": "AI academic analysis generated after valid marks submission."
+    },
+    "/students/{uid}/tutorMessages/{messageId}": {
+      "schema": { "$ref": "TutorMessage" },
+      "description": "Private AI tutor Q&A history."
+    }
+  }
+}

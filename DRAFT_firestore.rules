@@ -1,0 +1,232 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Hardened Primitives
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+    function isValidEmail(val) {
+      return isBoundedString(val, 3, 254) && val.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+    function isValidStringList(arr, minLen, maxLen) {
+      return arr is list
+        && arr.size() >= minLen
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 200));
+    }
+    function isValidMapList(arr, minLen, maxLen) {
+      return arr is list
+        && arr.size() >= minLen
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || arr[0] is map);
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidStudent(data, uid) {
+      return data.uid is string
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && isValidEmail(data.email)
+        && isBoundedString(data.displayName, 1, 120)
+        && data.hasCompletedOnboarding is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAcademicProfile(data, uid) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.className, 1, 60)
+        && isBoundedString(data.board, 1, 60)
+        && isBoundedString(data.session, 1, 40)
+        && isValidStringList(data.subjects, 1, 20)
+        && isValidMapList(data.examRecords, 1, 20)
+        && data.totalMaxMarks is number && data.totalMaxMarks > 0 && data.totalMaxMarks <= 100000
+        && data.totalObtainedMarks is number && data.totalObtainedMarks >= 0 && data.totalObtainedMarks <= data.totalMaxMarks
+        && data.overallPercentage is number && data.overallPercentage >= 0 && data.overallPercentage <= 100
+        && isValidStringList(data.difficultSubjects, 0, 20)
+        && isValidStringList(data.strongestSubjects, 0, 20)
+        && isBoundedString(data.difficultChapters, 0, 1500)
+        && data.dailyStudyHours is number && data.dailyStudyHours >= 0.5 && data.dailyStudyHours <= 18
+        && data.targetPercentage is number && data.targetPercentage >= 1 && data.targetPercentage <= 100
+        && data.analysisStatus in ['pending', 'ready', 'stale']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAcademicAnalysis(data, uid) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && data.profileUpdatedAtMs is number && data.profileUpdatedAtMs >= 0
+        && data.overallPercentage is number && data.overallPercentage >= 0 && data.overallPercentage <= 100
+        && data.targetPercentage is number && data.targetPercentage >= 1 && data.targetPercentage <= 100
+        && isBoundedString(data.summary, 1, 3000)
+        && isValidStringList(data.strengths, 0, 12)
+        && isValidStringList(data.weakAreas, 0, 12)
+        && isValidMapList(data.subjectPlans, 0, 20)
+        && isValidMapList(data.weeklySchedule, 0, 14)
+        && isValidStringList(data.actionSteps, 0, 15)
+        && data.generatedAt is timestamp;
+    }
+
+    function isValidTutorMessage(data, uid) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && data.role in ['student', 'tutor']
+        && isBoundedString(data.content, 1, 4000)
+        && isBoundedString(data.subject, 1, 80)
+        && data.createdAt is timestamp;
+    }
+
+    // 4. Student Root Document (PII strictly owner-only)
+    match /students/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidStudent(incoming(), uid)
+        && incoming().keys().hasAll(['uid', 'email', 'displayName', 'hasCompletedOnboarding', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'displayName', 'hasCompletedOnboarding', 'createdAt', 'updatedAt'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(uid)
+        && isOwner(uid)
+        && isValidStudent(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'hasCompletedOnboarding', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['hasCompletedOnboarding', 'updatedAt'])
+        );
+
+      allow delete: if false;
+
+      // 5. Academic Profiles Subcollection (Master Gate checks parent /students/{uid})
+      match /academicProfiles/{profileId} {
+        allow get: if isValidId(uid) && isValidId(profileId) && isOwner(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(uid)
+          && isValidId(profileId)
+          && isOwner(uid)
+          && isValidAcademicProfile(incoming(), uid)
+          && incoming().keys().hasAll([
+            'ownerId', 'className', 'board', 'session', 'subjects', 'examRecords',
+            'totalMaxMarks', 'totalObtainedMarks', 'overallPercentage',
+            'difficultSubjects', 'strongestSubjects', 'difficultChapters',
+            'dailyStudyHours', 'targetPercentage', 'analysisStatus', 'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId', 'className', 'board', 'session', 'subjects', 'examRecords',
+            'totalMaxMarks', 'totalObtainedMarks', 'overallPercentage',
+            'difficultSubjects', 'strongestSubjects', 'difficultChapters',
+            'dailyStudyHours', 'targetPercentage', 'analysisStatus', 'createdAt', 'updatedAt'
+          ])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/students/$(uid));
+
+        allow update: if isValidId(uid)
+          && isValidId(profileId)
+          && isOwner(uid)
+          && isValidAcademicProfile(incoming(), uid)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'className', 'board', 'session', 'subjects', 'examRecords',
+              'totalMaxMarks', 'totalObtainedMarks', 'overallPercentage',
+              'difficultSubjects', 'strongestSubjects', 'difficultChapters',
+              'dailyStudyHours', 'targetPercentage', 'analysisStatus', 'updatedAt'
+            ])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['analysisStatus', 'updatedAt'])
+          );
+
+        allow delete: if isValidId(uid) && isValidId(profileId) && isOwner(uid);
+      }
+
+      // 6. Academic Analyses Subcollection
+      match /academicAnalyses/{analysisId} {
+        allow get: if isValidId(uid) && isValidId(analysisId) && isOwner(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(uid)
+          && isValidId(analysisId)
+          && isOwner(uid)
+          && isValidAcademicAnalysis(incoming(), uid)
+          && incoming().keys().hasAll([
+            'ownerId', 'profileUpdatedAtMs', 'overallPercentage', 'targetPercentage',
+            'summary', 'strengths', 'weakAreas', 'subjectPlans', 'weeklySchedule',
+            'actionSteps', 'generatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId', 'profileUpdatedAtMs', 'overallPercentage', 'targetPercentage',
+            'summary', 'strengths', 'weakAreas', 'subjectPlans', 'weeklySchedule',
+            'actionSteps', 'generatedAt'
+          ])
+          && incoming().generatedAt == request.time
+          && exists(/databases/$(database)/documents/students/$(uid));
+
+        allow update: if isValidId(uid)
+          && isValidId(analysisId)
+          && isOwner(uid)
+          && isValidAcademicAnalysis(incoming(), uid)
+          && incoming().ownerId == existing().ownerId
+          && incoming().generatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'profileUpdatedAtMs', 'overallPercentage', 'targetPercentage',
+            'summary', 'strengths', 'weakAreas', 'subjectPlans', 'weeklySchedule',
+            'actionSteps', 'generatedAt'
+          ]);
+
+        allow delete: if isValidId(uid) && isValidId(analysisId) && isOwner(uid);
+      }
+
+      // 7. AI Tutor Messages Subcollection
+      match /tutorMessages/{messageId} {
+        allow get: if isValidId(uid) && isValidId(messageId) && isOwner(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(uid)
+          && isValidId(messageId)
+          && isOwner(uid)
+          && isValidTutorMessage(incoming(), uid)
+          && incoming().keys().hasAll(['ownerId', 'role', 'content', 'subject', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'role', 'content', 'subject', 'createdAt'])
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/students/$(uid));
+
+        allow update: if false;
+        allow delete: if isValidId(uid) && isValidId(messageId) && isOwner(uid);
+      }
+    }
+  }
+}
